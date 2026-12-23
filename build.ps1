@@ -127,6 +127,24 @@ if errorlevel 1 exit /b 1
         } elseif ($LASTEXITCODE -ne 0) {
             throw "Candidate native probe failed, exit $LASTEXITCODE"
         }
+        # Rebuild the unmodified upstream revision on this same Windows runner
+        # with its own original build.ps1, same MSVC, linker and release flags.
+        $baselineDir = Join-Path $env:RUNNER_TEMP "FluidCursor-baseline-$env:GITHUB_RUN_ID"
+        if (Test-Path $baselineDir) { throw "Baseline worktree already exists" }
+        & git worktree add --detach $baselineDir $baseRev
+        if ($LASTEXITCODE -ne 0) { throw "Cannot create isolated baseline worktree" }
+        try {
+            & (Join-Path $baselineDir "build.ps1")
+            if ($LASTEXITCODE -ne 0) { throw "Baseline release build failed" }
+            $baselineBytes = (Get-Item (Join-Path $baselineDir "build\FluidCursor.exe")).Length
+            $candidateBytes = (Get-Item $outExe).Length
+            $delta = $candidateBytes - $baselineBytes
+            $percent = [math]::Round(100.0*$delta/$baselineBytes, 4)
+            Write-Host "Same compiler release comparison: baseline=$baselineBytes bytes candidate=$candidateBytes bytes delta=$delta bytes ($percent%)"
+        } finally {
+            & git worktree remove --force $baselineDir
+            if ($LASTEXITCODE -ne 0) { throw "Cannot remove temporary baseline worktree" }
+        }
         # An accepted probe skip must not leak exit code 77 to the Actions shell.
         $global:LASTEXITCODE = 0
     } finally {
