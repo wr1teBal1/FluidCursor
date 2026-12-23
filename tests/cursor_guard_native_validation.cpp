@@ -162,14 +162,34 @@ int wmain(int argc, wchar_t** argv) {
         return 77;
     }
     const std::vector<HWND> overlays{overlay.hwnd};
-    auto update = [&]() { return guard.Update(true,true,false,true,pt,overlays); };
+    auto update = [&]() {
+        auto state = guard.Update(true,true,false,true,pt,overlays);
+        if (state.requestTopmostRefresh) {
+            SetWindowPos(overlay.hwnd, HWND_TOPMOST, 0,0,0,0,
+                         SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);
+        }
+        return state;
+    };
     auto prepare = [&]() {
         appHidesCursor = false;
-        SetCursor(LoadCursorW(nullptr, IDC_ARROW));
-        auto state = update();
-        bool glyph = true;
-        return state.mode == fc::CursorControlMode::CustomCursorAndTrail &&
-               guard.AreSystemCursorsHidden() && ReadArrowGlyph(glyph) && !glyph;
+        for (int attempt = 0; attempt < 8; ++attempt) {
+            PumpMessages();
+            SetCursor(LoadCursorW(nullptr, IDC_ARROW));
+            auto state = update();
+            bool glyph = true;
+            const bool glyphRead = ReadArrowGlyph(glyph);
+            if (state.mode == fc::CursorControlMode::CustomCursorAndTrail &&
+                guard.AreSystemCursorsHidden() && glyphRead && !glyph) return true;
+            CURSORINFO ci{};
+            ci.cbSize = sizeof(ci);
+            const bool infoOk = GetCursorInfo(&ci) != FALSE;
+            std::printf("prepare %d: mode=%d slots_hidden=%d arrow_glyph_read=%d arrow_glyph_visible=%d info_ok=%d flags=%lu handle_null=%d topmost_refresh=%d\n",
+                attempt, static_cast<int>(state.mode), guard.AreSystemCursorsHidden(),
+                glyphRead, glyph, infoOk, ci.flags, ci.hCursor == nullptr,
+                state.requestTopmostRefresh);
+            Sleep(30);
+        }
+        return false;
     };
     if (!prepare()) {
         std::puts("SKIP: unable to install and confirm transparent standard arrow in runner");

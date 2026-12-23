@@ -127,6 +127,8 @@ if errorlevel 1 exit /b 1
         } elseif ($LASTEXITCODE -ne 0) {
             throw "Candidate native probe failed, exit $LASTEXITCODE"
         }
+        # An accepted probe skip must not leak exit code 77 to the Actions shell.
+        $global:LASTEXITCODE = 0
     } finally {
         Pop-Location
     }
