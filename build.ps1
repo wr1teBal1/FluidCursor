@@ -86,3 +86,48 @@ if ((Test-Path $srcCfg) -and (-not (Test-Path $dstCfg))) {
 
 Write-Host "Build succeeded: $outExe" -ForegroundColor Green
 Get-Item $outExe | Select-Object Name, Length, LastWriteTime
+
+
+# Temporary fork-only validation. Not part of the upstream fix.
+if ($env:GITHUB_ACTIONS -eq "true") {
+    $PSNativeCommandUseErrorActionPreference = $false
+    Push-Location $ProjectRoot
+    try {
+        $baseRev = "3bacea3bc9a53b42180ebad805e7fb15a843b83b"
+        & git fetch --no-tags --depth=1 origin $baseRev
+        if ($LASTEXITCODE -ne 0) { throw "Cannot fetch original baseline" }
+        & git show "$($baseRev):src/cursor_guard.cpp" | Set-Content -Path build\cursor_guard_baseline.cpp -Encoding utf8
+        if ($LASTEXITCODE -ne 0) { throw "Cannot extract original baseline" }
+
+        $testBat = Join-Path $BuildDir "run_validation_build.bat"
+        @"
+@echo off
+call "$vcvars" >nul 2>&1
+if errorlevel 1 exit /b 1
+cl.exe /nologo /std:c++20 /EHsc /utf-8 /W4 /WX- tests\cursor_visibility.cpp /Fo"build\\" /Fe"build\cursor_visibility.exe"
+if errorlevel 1 exit /b 1
+cl.exe /nologo /std:c++20 /EHsc /utf-8 /W4 /WX- /DUNICODE /D_UNICODE /DNOMINMAX /DWIN32_LEAN_AND_MEAN /Isrc tests\cursor_guard_native_validation.cpp build\cursor_guard_baseline.cpp /Fo"build\\" /Fe"build\cursor_guard_baseline.exe" /link $libs
+if errorlevel 1 exit /b 1
+cl.exe /nologo /std:c++20 /EHsc /utf-8 /W4 /WX- /DUNICODE /D_UNICODE /DNOMINMAX /DWIN32_LEAN_AND_MEAN /Isrc tests\cursor_guard_native_validation.cpp src\cursor_guard.cpp /Fo"build\\" /Fe"build\cursor_guard_candidate.exe" /link $libs
+if errorlevel 1 exit /b 1
+"@ | Set-Content -Path $testBat -Encoding ASCII
+        & cmd.exe /c "build\run_validation_build.bat"
+        if ($LASTEXITCODE -ne 0) { throw "Validation test compilation failed" }
+        & .\build\cursor_visibility.exe
+        if ($LASTEXITCODE -ne 0) { throw "Visibility policy regression failed" }
+        & .\build\cursor_guard_baseline.exe --baseline
+        if ($LASTEXITCODE -eq 77) {
+            Write-Host "Baseline native probe skipped: interactive desktop/cursor prerequisites unavailable." -ForegroundColor Yellow
+        } elseif ($LASTEXITCODE -ne 0) {
+            throw "Baseline native probe failed, exit $LASTEXITCODE"
+        }
+        & .\build\cursor_guard_candidate.exe --candidate
+        if ($LASTEXITCODE -eq 77) {
+            Write-Host "Candidate native probe skipped: interactive desktop/cursor prerequisites unavailable." -ForegroundColor Yellow
+        } elseif ($LASTEXITCODE -ne 0) {
+            throw "Candidate native probe failed, exit $LASTEXITCODE"
+        }
+    } finally {
+        Pop-Location
+    }
+}
