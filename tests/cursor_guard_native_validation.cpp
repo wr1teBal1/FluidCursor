@@ -144,7 +144,19 @@ int wmain(int argc, wchar_t** argv) {
         return 77;
     }
     PumpMessages();
-    Sleep(50);
+    // Hosted Windows may suppress its cursor until receiving mouse input.
+    // Send mouse motion only, inside this disposable runner's own window;
+    // no click, keyboard input, or device/desktop security changes.
+    INPUT motion[2]{};
+    motion[0].type = motion[1].type = INPUT_MOUSE;
+    motion[0].mi.dx = 2;
+    motion[1].mi.dx = -2;
+    motion[0].mi.dwFlags = motion[1].mi.dwFlags = MOUSEEVENTF_MOVE;
+    const UINT injected = SendInput(2, motion, sizeof(INPUT));
+    std::printf("Initial native mouse motion: %u/2 events inserted\n", injected);
+    Sleep(100);
+    PumpMessages();
+    SetCursorPos(260,240);
     PumpMessages();
     SetCursor(LoadCursorW(nullptr, IDC_ARROW));
     POINT pt{};
